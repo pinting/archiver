@@ -1,0 +1,47 @@
+# Local MinIO node for developing and testing arkiv against an S3-compatible
+# endpoint. MinIO does not implement the Glacier storage classes, so arkiv
+# omits the deep-archive flags when talking to it and prints a warning.
+#
+#   docker compose up -d
+#   export AWS_ACCESS_KEY_ID=arkivadmin AWS_SECRET_ACCESS_KEY=arkivsecret
+#   arkiv init && $EDITOR arkiv.yaml   # set storage.endpoint: http://127.0.0.1:9000
+#
+# The integration test does not need this file: it launches a MinIO binary
+# directly. Compose is here for interactive use and for CI runners that prefer
+# containers.
+
+services:
+  minio:
+    image: quay.io/minio/minio:latest
+    container_name: arkiv-minio
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: arkivadmin
+      MINIO_ROOT_PASSWORD: arkivsecret
+    ports:
+      - "127.0.0.1:9000:9000"   # S3 API
+      - "127.0.0.1:9001:9001"   # web console
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 5s
+
+  # Creates the bucket arkiv uploads into, then exits.
+  createbucket:
+    image: quay.io/minio/mc:latest
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: >
+      /bin/sh -c "
+      mc alias set local http://minio:9000 arkivadmin arkivsecret &&
+      mc mb --ignore-existing local/arkiv &&
+      echo 'bucket arkiv is ready'
+      "
+
+volumes:
+  minio-data:
